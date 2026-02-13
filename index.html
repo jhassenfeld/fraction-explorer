@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fraction Explorer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { height: 100%; width: 100%; }
+    body { font-family: 'Nunito', sans-serif; background: #FAF6F1; color: #2C3E50; -webkit-tap-highlight-color: transparent; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useRef, useCallback, useEffect, useMemo } = React;
+
+    // ─── Constants ────────────────────────────────────────────────
+    const MODELS = [
+      { id: 'partWhole', name: 'Part of a Whole', icon: '🥧', accent: '#D4836D', desc: 'A shape divided into equal parts' },
+      { id: 'length',    name: 'Number Line',     icon: '📏', accent: '#6BA3D6', desc: 'Position on a line from 0 to 2' },
+      { id: 'area',      name: 'Area Model',      icon: '🟦', accent: '#7BAF7B', desc: 'A rectangle shaded to show the fraction' },
+      { id: 'set',       name: 'Set Model',       icon: '🔵', accent: '#9B8EC4', desc: 'Objects in a group, some highlighted' },
+      { id: 'equivalent',name: 'Equivalent Fractions', icon: '⚖️', accent: '#C4A863', desc: 'See different fractions that are equal' },
+      { id: 'compare',   name: 'Compare Fractions',    icon: '🔍', accent: '#D4809E', desc: 'Which fraction is bigger?' },
+    ];
+
+    const TRANSITION = 'all 350ms cubic-bezier(0.4, 0, 0.2, 1)';
+
+    function clampNumerator(num, den) { return Math.max(0, Math.min(num, den * 2)); }
+    function clampDenominator(den) { return Math.max(1, Math.min(16, den)); }
+
+    function gcd(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { [a, b] = [b, a % b]; } return a || 1; }
+
+    function bestGrid(n) {
+      if (n <= 0) return [1, 1];
+      let bestR = 1, bestC = n;
+      for (let r = 1; r <= Math.ceil(Math.sqrt(n)); r++) {
+        if (n % r === 0) { const c = n / r; if (Math.abs(r - c) < Math.abs(bestR - bestC)) { bestR = r; bestC = c; } }
+      }
+      return bestR > bestC ? [bestC, bestR] : [bestR, bestC];
+    }
+
+    // ─── Fraction Input Component ─────────────────────────────────
+    function FractionInput({ numerator, denominator, onNumeratorChange, onDenominatorChange, accent }) {
+      const inputStyle = {
+        width: 52, textAlign: 'center', fontSize: 18, fontWeight: 700, fontFamily: 'Nunito',
+        border: '2px solid #E0D9D0', borderRadius: 8, padding: '4px 0', color: '#2C3E50',
+        outline: 'none', background: '#fff',
+      };
+      return (
+        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+          <input type="number" value={numerator} min={0} max={denominator * 2}
+            style={inputStyle}
+            onChange={e => { const v = parseInt(e.target.value, 10); if (!isNaN(v)) onNumeratorChange(clampNumerator(v, denominator)); }}
+          />
+          <div style={{ width: 44, height: 3, background: accent || '#2C3E50', borderRadius: 2 }} />
+          <input type="number" value={denominator} min={1} max={16}
+            style={inputStyle}
+            onChange={e => { const v = parseInt(e.target.value, 10); if (!isNaN(v)) onDenominatorChange(clampDenominator(v)); }}
+          />
+        </div>
+      );
+    }
+
+    // ─── Part of a Whole ──────────────────────────────────────────
+    function PartOfAWhole({ numerator, denominator, setFraction, accent }) {
+      const [shape, setShape] = useState('circle');
+      const shapes = [];
+      if (numerator <= denominator) {
+        shapes.push(numerator);
+      } else {
+        const wholes = Math.floor(numerator / denominator);
+        const remainder = numerator % denominator;
+        for (let i = 0; i < wholes; i++) shapes.push(denominator);
+        if (remainder > 0) shapes.push(remainder);
+      }
+
+      function handleClick(shapeIdx, partIdx) {
+        const prevFilled = shapeIdx * denominator;
+        const newNum = clampNumerator(prevFilled + partIdx + 1, denominator);
+        if (newNum === numerator) { setFraction(prevFilled + partIdx, denominator); }
+        else { setFraction(newNum, denominator); }
+      }
+
+      function renderCircle(filled, shapeIdx, size) {
+        const r = size / 2 - 2;
+        const cx = size / 2, cy = size / 2;
+        const slices = [];
+        for (let i = 0; i < denominator; i++) {
+          const startAngle = (i / denominator) * 2 * Math.PI - Math.PI / 2;
+          const endAngle = ((i + 1) / denominator) * 2 * Math.PI - Math.PI / 2;
+          const largeArc = (endAngle - startAngle) > Math.PI ? 1 : 0;
+          let d;
+          if (denominator === 1) {
+            d = `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx - 0.001} ${cy - r} Z`;
+          } else {
+            const x1 = cx + r * Math.cos(startAngle), y1 = cy + r * Math.sin(startAngle);
+            const x2 = cx + r * Math.cos(endAngle), y2 = cy + r * Math.sin(endAngle);
+            d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+          }
+          slices.push(
+            <path key={i} d={d}
+              fill={i < filled ? accent : '#EDE8E1'} stroke="#fff" strokeWidth={denominator === 1 ? 0 : 2}
+              style={{ cursor: 'pointer', transition: TRANSITION }}
+              onClick={() => handleClick(shapeIdx, i)} />
+          );
+        }
+        return <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>{slices}</svg>;
+      }
+
+      function renderSquare(filled, shapeIdx, size) {
+        const [rows, cols] = bestGrid(denominator);
+        const cellW = size / cols, cellH = size / rows;
+        const cells = [];
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const idx = r * cols + c;
+            cells.push(
+              <rect key={idx} x={c * cellW + 1} y={r * cellH + 1} width={cellW - 2} height={cellH - 2} rx={3}
+                fill={idx < filled ? accent : '#EDE8E1'} stroke="#fff" strokeWidth={2}
+                style={{ cursor: 'pointer', transition: TRANSITION }}
+                onClick={() => handleClick(shapeIdx, idx)} />
+            );
+          }
+        }
+        return <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>{cells}</svg>;
+      }
+
+      function renderHexagon(filled, shapeIdx, size) {
+        const cx = size / 2, cy = size / 2, r = size / 2 - 4;
+        const hexPoints = [];
+        for (let i = 0; i < 6; i++) {
+          const angle = (Math.PI / 3) * i - Math.PI / 2;
+          hexPoints.push([cx + r * Math.cos(angle), cy + r * Math.sin(angle)]);
+        }
+        const slices = [];
+        for (let i = 0; i < denominator; i++) {
+          const startAngle = (i / denominator) * 2 * Math.PI - Math.PI / 2;
+          const endAngle = ((i + 1) / denominator) * 2 * Math.PI - Math.PI / 2;
+          const steps = 60;
+          const pts = [[cx, cy]];
+          for (let s = 0; s <= steps; s++) {
+            const a = startAngle + (endAngle - startAngle) * (s / steps);
+            const cos = Math.cos(a), sin = Math.sin(a);
+            let dist = r;
+            for (let e = 0; e < 6; e++) {
+              const [x1, y1] = [hexPoints[e][0] - cx, hexPoints[e][1] - cy];
+              const [x2, y2] = [hexPoints[(e + 1) % 6][0] - cx, hexPoints[(e + 1) % 6][1] - cy];
+              const denom = cos * (y2 - y1) - sin * (x2 - x1);
+              if (Math.abs(denom) < 1e-10) continue;
+              const t = (x1 * (y2 - y1) - y1 * (x2 - x1)) / denom;
+              const u = (x1 * sin - y1 * cos) / denom;
+              if (t > 0 && u >= -0.001 && u <= 1.001) { dist = Math.min(dist, t); }
+            }
+            pts.push([cx + dist * cos, cy + dist * sin]);
+          }
+          const d = pts.map((p, j) => `${j === 0 ? 'M' : 'L'}${p[0]} ${p[1]}`).join(' ') + ' Z';
+          slices.push(
+            <path key={i} d={d}
+              fill={i < filled ? accent : '#EDE8E1'} stroke="#fff" strokeWidth={denominator === 1 ? 0 : 2}
+              style={{ cursor: 'pointer', transition: TRANSITION }}
+              onClick={() => handleClick(shapeIdx, i)} />
+          );
+        }
+        return (
+          <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+            {slices}
+          </svg>
+        );
+      }
+
+      const renderer = shape === 'circle' ? renderCircle : shape === 'square' ? renderSquare : renderHexagon;
+      const shapeSize = 150;
+      const shapeIcons = [
+        { id: 'circle', label: '●' },
+        { id: 'square', label: '■' },
+        { id: 'hexagon', label: '⬡' },
+      ];
+
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {shapes.map((filled, idx) => (
+              <React.Fragment key={idx}>
+                {idx > 0 && <span style={{ fontSize: 22, fontWeight: 700, color: '#B0A898' }}>+</span>}
+                {renderer(filled, idx, shapeSize)}
+              </React.Fragment>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {shapeIcons.map(s => (
+              <button key={s.id} onClick={() => setShape(s.id)}
+                style={{
+                  width: 40, height: 40, borderRadius: 10, border: '2px solid',
+                  borderColor: shape === s.id ? accent : '#E0D9D0',
+                  background: shape === s.id ? accent + '22' : '#fff',
+                  fontSize: 20, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  transition: TRANSITION,
+                }}>
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <FractionInput numerator={numerator} denominator={denominator}
+            onNumeratorChange={n => setFraction(n, denominator)}
+            onDenominatorChange={d => setFraction(clampNumerator(numerator, d), d)}
+            accent={accent} />
+        </div>
+      );
+    }
+
+    // ─── Number Line ──────────────────────────────────────────────
+    function NumberLine({ numerator, denominator, setFraction, accent }) {
+      const trackRef = useRef(null);
+      const dragging = useRef(false);
+      const maxNum = denominator * 2;
+
+      function posFromEvent(e) {
+        const rect = trackRef.current.getBoundingClientRect();
+        const x = (e.clientX ?? e.touches?.[0]?.clientX ?? 0) - rect.left;
+        return Math.max(0, Math.min(1, x / rect.width));
+      }
+
+      function snapToFraction(pos) {
+        const value = pos * 2;
+        const num = Math.round(value * denominator);
+        return clampNumerator(num, denominator);
+      }
+
+      function handlePointerDown(e) {
+        dragging.current = true;
+        const num = snapToFraction(posFromEvent(e));
+        setFraction(num, denominator);
+        e.target.setPointerCapture?.(e.pointerId);
+      }
+      function handlePointerMove(e) {
+        if (!dragging.current) return;
+        const num = snapToFraction(posFromEvent(e));
+        setFraction(num, denominator);
+      }
+      function handlePointerUp() { dragging.current = false; }
+
+      const markerPos = (numerator / denominator / 2) * 100;
+      const ticks = [];
+      for (let i = 0; i <= denominator * 2; i++) {
+        const pct = (i / (denominator * 2)) * 100;
+        const isWhole = i % denominator === 0;
+        ticks.push(
+          <div key={i} style={{
+            position: 'absolute', left: `${pct}%`, top: isWhole ? -6 : -3,
+            width: isWhole ? 2 : 1, height: isWhole ? 18 : 12,
+            background: isWhole ? '#2C3E50' : '#B0A898', borderRadius: 1,
+            transform: 'translateX(-50%)',
+          }} />
+        );
+        if (isWhole) {
+          ticks.push(
+            <div key={`l${i}`} style={{
+              position: 'absolute', left: `${pct}%`, top: 20, transform: 'translateX(-50%)',
+              fontSize: 14, fontWeight: 700, color: '#2C3E50',
+            }}>{i / denominator}</div>
+          );
+        }
+      }
+
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, width: '100%' }}>
+          <div style={{ width: '100%', maxWidth: 500, padding: '30px 20px 50px' }}>
+            <div ref={trackRef} style={{
+              position: 'relative', height: 6, background: '#E0D9D0', borderRadius: 3, cursor: 'pointer',
+              touchAction: 'none',
+            }}
+              onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp}
+            >
+              <div style={{
+                position: 'absolute', left: 0, top: 0, height: '100%', width: `${markerPos}%`,
+                background: accent, borderRadius: 3, transition: TRANSITION, pointerEvents: 'none',
+              }} />
+              {ticks}
+              <div style={{
+                position: 'absolute', left: `${markerPos}%`, top: '50%',
+                width: 28, height: 28, borderRadius: '50%', background: accent,
+                border: '3px solid #fff', boxShadow: '0 2px 8px rgba(0,0,0,0.18)',
+                transform: 'translate(-50%, -50%)', transition: TRANSITION, zIndex: 2,
+                cursor: 'grab',
+              }} />
+              <div style={{
+                position: 'absolute', left: `${markerPos}%`, top: -32,
+                transform: 'translateX(-50%)', fontSize: 14, fontWeight: 700, color: accent,
+                background: '#fff', padding: '2px 8px', borderRadius: 8,
+                boxShadow: '0 1px 4px rgba(0,0,0,0.1)', whiteSpace: 'nowrap',
+                transition: TRANSITION, pointerEvents: 'none',
+              }}>
+                {numerator}/{denominator}
+              </div>
+            </div>
+          </div>
+          <FractionInput numerator={numerator} denominator={denominator}
+            onNumeratorChange={n => setFraction(n, denominator)}
+            onDenominatorChange={d => setFraction(clampNumerator(numerator, d), d)}
+            accent={accent} />
+        </div>
+      );
+    }
+
+    // ─── Area Model ───────────────────────────────────────────────
+    function AreaModel({ numerator, denominator, setFraction, accent }) {
+      const [rows, cols] = bestGrid(denominator);
+      const wholes = Math.floor(numerator / denominator);
+      const remainder = numerator % denominator;
+      const gridCount = numerator > denominator ? wholes + (remainder > 0 ? 1 : 0) : 1;
+      const grids = [];
+      for (let g = 0; g < gridCount; g++) {
+        const filled = g < wholes ? denominator : (numerator <= denominator ? numerator : remainder);
+        grids.push(filled);
+      }
+      if (numerator <= denominator) { grids.length = 0; grids.push(numerator); }
+
+      function handleClick(gridIdx, cellIdx) {
+        const prev = gridIdx * denominator;
+        const newNum = clampNumerator(prev + cellIdx + 1, denominator);
+        if (newNum === numerator) setFraction(prev + cellIdx, denominator);
+        else setFraction(newNum, denominator);
+      }
+
+      const cellSize = 36;
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {grids.map((filled, gi) => (
+              <React.Fragment key={gi}>
+                {gi > 0 && <span style={{ fontSize: 22, fontWeight: 700, color: '#B0A898' }}>+</span>}
+                <svg width={cols * cellSize} height={rows * cellSize}>
+                  {Array.from({ length: denominator }).map((_, idx) => {
+                    const r = Math.floor(idx / cols), c = idx % cols;
+                    return (
+                      <rect key={idx} x={c * cellSize + 1} y={r * cellSize + 1}
+                        width={cellSize - 2} height={cellSize - 2} rx={4}
+                        fill={idx < filled ? accent : '#EDE8E1'} stroke="#fff" strokeWidth={2}
+                        style={{ cursor: 'pointer', transition: TRANSITION }}
+                        onClick={() => handleClick(gi, idx)} />
+                    );
+                  })}
+                </svg>
+              </React.Fragment>
+            ))}
+          </div>
+          <FractionInput numerator={numerator} denominator={denominator}
+            onNumeratorChange={n => setFraction(n, denominator)}
+            onDenominatorChange={d => setFraction(clampNumerator(numerator, d), d)}
+            accent={accent} />
+        </div>
+      );
+    }
+
+    // ─── Set Model ────────────────────────────────────────────────
+    function SetModel({ numerator, denominator, setFraction, accent }) {
+      const totalDots = denominator * (numerator > denominator ? 2 : 1);
+      const groupSize = denominator;
+      const groups = [];
+      for (let i = 0; i < totalDots; i += groupSize) {
+        groups.push({ start: i, count: Math.min(groupSize, totalDots - i) });
+      }
+
+      function handleClick(globalIdx) {
+        const newNum = globalIdx + 1;
+        if (newNum === numerator) setFraction(globalIdx, denominator);
+        else setFraction(clampNumerator(newNum, denominator), denominator);
+      }
+
+      const dotsPerRow = Math.min(groupSize, 8);
+      const dotSize = 34;
+      const gap = 8;
+
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {groups.map((g, gi) => {
+              const rows = Math.ceil(g.count / dotsPerRow);
+              const colsInGroup = Math.min(g.count, dotsPerRow);
+              return (
+                <div key={gi} style={{
+                  display: 'inline-flex', flexWrap: 'wrap', gap: gap,
+                  padding: 12, borderRadius: 12, border: '2px solid #E0D9D0',
+                  width: colsInGroup * (dotSize + gap) + 12,
+                }}>
+                  {Array.from({ length: g.count }).map((_, di) => {
+                    const globalIdx = g.start + di;
+                    const filled = globalIdx < numerator;
+                    return (
+                      <div key={di} onClick={() => handleClick(globalIdx)}
+                        style={{
+                          width: dotSize, height: dotSize, borderRadius: '50%',
+                          background: filled ? accent : 'transparent',
+                          border: `3px solid ${filled ? accent : '#C5BDB3'}`,
+                          cursor: 'pointer', transition: TRANSITION,
+                          transform: filled ? 'scale(1)' : 'scale(0.9)',
+                        }} />
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+          <FractionInput numerator={numerator} denominator={denominator}
+            onNumeratorChange={n => setFraction(n, denominator)}
+            onDenominatorChange={d => setFraction(clampNumerator(numerator, d), d)}
+            accent={accent} />
+        </div>
+      );
+    }
+
+    // ─── Equivalent Fractions ─────────────────────────────────────
+    function EquivalentFractions({ numerator, denominator, setFraction, accent }) {
+      const g = gcd(numerator, denominator);
+      const baseNum = numerator / g;
+      const baseDen = denominator / g;
+      const equivalents = [];
+      for (let mult = 1; mult <= 5; mult++) {
+        const n = baseNum * mult, d = baseDen * mult;
+        if (d > 16) break;
+        equivalents.push({ n, d });
+      }
+      if (equivalents.length === 0) equivalents.push({ n: numerator, d: denominator });
+
+      const barWidth = 300;
+      const fillPct = denominator === 0 ? 0 : Math.min((numerator / denominator) * 100, 200);
+      const displayPct = Math.min(fillPct, 100);
+
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+          <div style={{ position: 'relative', width: barWidth + 60 }}>
+            {equivalents.map((eq, idx) => {
+              const isActive = eq.n === numerator && eq.d === denominator;
+              return (
+                <div key={idx} style={{
+                  display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8,
+                  cursor: 'pointer', opacity: isActive ? 1 : 0.8,
+                }} onClick={() => setFraction(eq.n, eq.d)}>
+                  <div style={{
+                    width: barWidth, height: 28, borderRadius: 6, background: '#EDE8E1',
+                    position: 'relative', overflow: 'hidden', border: isActive ? `2px solid ${accent}` : '2px solid transparent',
+                  }}>
+                    <div style={{
+                      width: `${displayPct}%`, height: '100%', background: accent,
+                      borderRadius: 4, transition: TRANSITION,
+                    }} />
+                    {Array.from({ length: eq.d - 1 }).map((_, i) => (
+                      <div key={i} style={{
+                        position: 'absolute', left: `${((i + 1) / eq.d) * 100}%`, top: 0,
+                        width: 1, height: '100%', background: 'rgba(255,255,255,0.7)',
+                      }} />
+                    ))}
+                  </div>
+                  <span style={{ fontSize: 15, fontWeight: isActive ? 700 : 600, minWidth: 50, color: isActive ? accent : '#2C3E50' }}>
+                    {eq.n}/{eq.d}
+                  </span>
+                </div>
+              );
+            })}
+            <div style={{
+              position: 'absolute', left: `${(displayPct / 100) * barWidth}px`, top: 0,
+              width: 1, height: equivalents.length * 36, borderLeft: `2px dashed ${accent}55`,
+              pointerEvents: 'none', transition: TRANSITION,
+            }} />
+          </div>
+          <FractionInput numerator={numerator} denominator={denominator}
+            onNumeratorChange={n => setFraction(n, denominator)}
+            onDenominatorChange={d => setFraction(clampNumerator(numerator, d), d)}
+            accent={accent} />
+        </div>
+      );
+    }
+
+    // ─── Compare Fractions ────────────────────────────────────────
+    function CompareFractions({ numerator, denominator, setFraction, accent, compareNumerator, compareDenominator, setCompare }) {
+      const valA = numerator / denominator;
+      const valB = compareNumerator / compareDenominator;
+      const cmp = valA > valB ? '>' : valA < valB ? '<' : '=';
+      const barWidth = 280;
+
+      function barPct(n, d) { return Math.min((n / d) * 50, 100); }
+
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: accent, minWidth: 18 }}>A</span>
+              <div style={{
+                width: barWidth, height: 32, borderRadius: 8, background: '#EDE8E1', position: 'relative', overflow: 'hidden',
+              }}>
+                <div style={{ width: `${barPct(numerator, denominator)}%`, height: '100%', background: accent, borderRadius: 6, transition: TRANSITION }} />
+                {Array.from({ length: denominator - 1 }).map((_, i) => (
+                  <div key={i} style={{
+                    position: 'absolute', left: `${((i + 1) / denominator) * 50}%`, top: 0,
+                    width: 1, height: '100%', background: 'rgba(255,255,255,0.6)',
+                  }} />
+                ))}
+              </div>
+              <span style={{ fontSize: 15, fontWeight: 700, minWidth: 50 }}>{numerator}/{denominator}</span>
+            </div>
+
+            <div style={{ fontSize: 32, fontWeight: 700, color: accent }}>{cmp}</div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: '#9B8EC4', minWidth: 18 }}>B</span>
+              <div style={{
+                width: barWidth, height: 32, borderRadius: 8, background: '#EDE8E1', position: 'relative', overflow: 'hidden',
+              }}>
+                <div style={{ width: `${barPct(compareNumerator, compareDenominator)}%`, height: '100%', background: '#9B8EC4', borderRadius: 6, transition: TRANSITION }} />
+                {Array.from({ length: compareDenominator - 1 }).map((_, i) => (
+                  <div key={i} style={{
+                    position: 'absolute', left: `${((i + 1) / compareDenominator) * 50}%`, top: 0,
+                    width: 1, height: '100%', background: 'rgba(255,255,255,0.6)',
+                  }} />
+                ))}
+              </div>
+              <span style={{ fontSize: 15, fontWeight: 700, minWidth: 50 }}>{compareNumerator}/{compareDenominator}</span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: accent, marginBottom: 4 }}>Fraction A</div>
+              <FractionInput numerator={numerator} denominator={denominator}
+                onNumeratorChange={n => setFraction(n, denominator)}
+                onDenominatorChange={d => setFraction(clampNumerator(numerator, d), d)}
+                accent={accent} />
+            </div>
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: '#9B8EC4', marginBottom: 4 }}>Fraction B</div>
+              <FractionInput numerator={compareNumerator} denominator={compareDenominator}
+                onNumeratorChange={n => setCompare(clampNumerator(n, compareDenominator), compareDenominator)}
+                onDenominatorChange={d => setCompare(clampNumerator(compareNumerator, d), clampDenominator(d))}
+                accent="#9B8EC4" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ─── Model Card Wrapper ───────────────────────────────────────
+    function ModelCard({ model, children }) {
+      return (
+        <div style={{
+          background: '#fff', borderRadius: 16, padding: 0,
+          boxShadow: '0 2px 12px rgba(0,0,0,0.06)', overflow: 'hidden',
+          minHeight: 200, display: 'flex', flexDirection: 'column',
+        }}>
+          <div style={{ height: 4, background: model.accent }} />
+          <div style={{ padding: 24, flex: 1, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#8A8079', marginBottom: 16 }}>
+              {model.icon} {model.name}
+            </div>
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              {children}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ─── Landing Screen ───────────────────────────────────────────
+    function LandingScreen({ selectedModels, toggleModel, onStart }) {
+      return (
+        <div style={{
+          maxWidth: 700, margin: '0 auto', padding: '48px 24px', textAlign: 'center',
+          animation: 'fadeIn 400ms ease',
+        }}>
+          <h1 style={{ fontSize: 36, fontWeight: 700, color: '#2C3E50', marginBottom: 8 }}>Fraction Explorer</h1>
+          <p style={{ fontSize: 18, color: '#8A8079', marginBottom: 36 }}>Choose what you'd like to explore</p>
+          <div style={{
+            display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+            gap: 16, marginBottom: 36,
+          }}>
+            {MODELS.map(m => {
+              const selected = selectedModels.includes(m.id);
+              return (
+                <div key={m.id} onClick={() => toggleModel(m.id)}
+                  style={{
+                    background: '#fff', borderRadius: 16, padding: 24,
+                    border: `2.5px solid ${selected ? m.accent : '#E0D9D0'}`,
+                    boxShadow: selected ? `0 0 0 3px ${m.accent}33` : '0 2px 8px rgba(0,0,0,0.04)',
+                    cursor: 'pointer', transition: TRANSITION, textAlign: 'center',
+                    transform: selected ? 'scale(1.02)' : 'scale(1)',
+                  }}>
+                  <div style={{ fontSize: 32, marginBottom: 8 }}>{m.icon}</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#2C3E50', marginBottom: 4 }}>{m.name}</div>
+                  <div style={{ fontSize: 13, color: '#8A8079' }}>{m.desc}</div>
+                </div>
+              );
+            })}
+          </div>
+          <button onClick={onStart} disabled={selectedModels.length === 0}
+            style={{
+              padding: '14px 36px', fontSize: 18, fontWeight: 700, fontFamily: 'Nunito',
+              background: selectedModels.length > 0 ? '#2C3E50' : '#D5CEC5',
+              color: '#fff', border: 'none', borderRadius: 14, cursor: selectedModels.length > 0 ? 'pointer' : 'default',
+              transition: TRANSITION, boxShadow: selectedModels.length > 0 ? '0 4px 16px rgba(44,62,80,0.3)' : 'none',
+            }}>
+            Start Exploring →
+          </button>
+        </div>
+      );
+    }
+
+    // ─── Explore Screen ───────────────────────────────────────────
+    function ExploreScreen({ selectedModels, numerator, denominator, setFraction, compareNumerator, compareDenominator, setCompare, onBack }) {
+      const models = MODELS.filter(m => selectedModels.includes(m.id));
+      const gridCols = models.length === 1 ? '1fr' : 'repeat(auto-fill, minmax(340px, 1fr))';
+
+      function renderModel(m) {
+        const props = { numerator, denominator, setFraction, accent: m.accent };
+        switch (m.id) {
+          case 'partWhole': return <PartOfAWhole {...props} />;
+          case 'length': return <NumberLine {...props} />;
+          case 'area': return <AreaModel {...props} />;
+          case 'set': return <SetModel {...props} />;
+          case 'equivalent': return <EquivalentFractions {...props} />;
+          case 'compare': return <CompareFractions {...props} compareNumerator={compareNumerator} compareDenominator={compareDenominator} setCompare={setCompare} />;
+          default: return null;
+        }
+      }
+
+      return (
+        <div style={{ padding: 24, animation: 'fadeIn 400ms ease' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, maxWidth: 1200, margin: '0 auto 20px' }}>
+            <button onClick={onBack} style={{
+              background: 'none', border: 'none', fontSize: 16, fontWeight: 600,
+              color: '#8A8079', cursor: 'pointer', fontFamily: 'Nunito', padding: '8px 0',
+            }}>
+              ← Choose Models
+            </button>
+            <div style={{ fontSize: 22, fontWeight: 700, color: '#2C3E50' }}>
+              <span style={{ fontSize: 28 }}>{numerator}</span>
+              <span style={{ margin: '0 2px', color: '#B0A898' }}>/</span>
+              <span style={{ fontSize: 28 }}>{denominator}</span>
+            </div>
+            <div style={{ width: 120 }} />
+          </div>
+          <div style={{
+            display: 'grid', gridTemplateColumns: gridCols, gap: 20,
+            maxWidth: 1200, margin: '0 auto',
+          }}>
+            {models.map(m => (
+              <ModelCard key={m.id} model={m}>
+                {renderModel(m)}
+              </ModelCard>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // ─── App ──────────────────────────────────────────────────────
+    function App() {
+      const [screen, setScreen] = useState('landing');
+      const [selectedModels, setSelectedModels] = useState(['partWhole', 'length']);
+      const [numerator, setNumerator] = useState(3);
+      const [denominator, setDenominator] = useState(4);
+      const [compareNumerator, setCompareNumerator] = useState(2);
+      const [compareDenominator, setCompareDenominator] = useState(3);
+
+      function toggleModel(id) {
+        setSelectedModels(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+      }
+
+      function setFraction(num, den) {
+        const d = clampDenominator(den);
+        const n = clampNumerator(num, d);
+        setDenominator(d);
+        setNumerator(n);
+      }
+
+      function setCompare(num, den) {
+        const d = clampDenominator(den);
+        const n = clampNumerator(num, d);
+        setCompareDenominator(d);
+        setCompareNumerator(n);
+      }
+
+      return (
+        <React.Fragment>
+          <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }`}</style>
+          {screen === 'landing'
+            ? <LandingScreen selectedModels={selectedModels} toggleModel={toggleModel} onStart={() => setScreen('explore')} />
+            : <ExploreScreen selectedModels={selectedModels} numerator={numerator} denominator={denominator}
+                setFraction={setFraction} compareNumerator={compareNumerator} compareDenominator={compareDenominator}
+                setCompare={setCompare} onBack={() => setScreen('landing')} />
+          }
+        </React.Fragment>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
