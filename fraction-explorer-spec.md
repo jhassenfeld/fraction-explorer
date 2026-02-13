@@ -84,7 +84,7 @@ All models read from the same numerator/denominator. When ANY model changes the 
   - Number line: the marker slides smoothly (CSS transition on left/transform)
   - Area model: the shaded region grows/shrinks smoothly (transition on width)
   - Set model: objects fade in/out of highlighted state (transition on opacity/color)
-  - Equivalent fractions: bars animate their widths
+  - Equivalent fractions: grid lines animate in on cut; filled region stays fixed
   - Compare: both bars animate
 - Transitions should be ~300–400ms, ease-out curve
 - These transitions are critical to the pedagogy — kids need to SEE the change propagate
@@ -184,21 +184,35 @@ All models read from the same numerator/denominator. When ANY model changes the 
 
 ### 5. Equivalent Fractions
 
-**Visual:** A vertical stack of horizontal fraction bars showing the current fraction and several equivalent fractions.
+**Visual:** A horizontal fraction bar that can be interactively subdivided to discover equivalent fractions.
 
-- Show the current fraction as the top bar: a rectangle where `numerator/denominator` is filled
-- Below it, show 3–4 equivalent fractions at different denominators
-  - Simplify the fraction first to get the base. Then show multiples: ×1, ×2, ×3, ×4 of both numerator and denominator
-  - e.g., if fraction is 4/6, base is 2/3, show: 2/3, 4/6, 6/9, 8/12
-  - Each bar has the same total width, divided into its denominator parts, with its numerator parts filled
-  - Label each bar with its fraction notation on the right
-- All bars should be the same total width so the filled portions visually align, proving equivalence
-- A thin vertical dashed line at the filled edge of the first bar to help kids see alignment
+- The bar starts showing the current shared fraction (e.g., 2/3 — bar divided into 3 parts, 2 filled with accent color)
+- The filled region's width represents the fraction's value and NEVER changes width during cuts — only the grid lines multiply
+- The fraction label (e.g., "2/3") is shown beside or above the bar and updates as cuts are made (e.g., → "4/6")
+- Below the bar: a vertical history stack of previous states. After each cut, the previous bar stays visible above, slightly faded/smaller, so the kid can visually confirm the filled width is identical across all stages. This builds a visual proof of equivalence.
+- A thin vertical dashed line at the filled edge to help kids see alignment across the history stack
 
-**Interaction:**
-- This model is more of a display — it reacts to the shared fraction
-- But include the fraction input so it can also be a driver
-- Maybe allow clicking on one of the equivalent fraction bars to "set" the fraction to that form (changes denominator and numerator accordingly)
+**"Cut each piece into ___ parts" control:**
+- A small stepper input (values 2–6) next to a scissors ✂️ icon and a "Cut" button
+- The stepper sets HOW MANY pieces each current piece will be subdivided into
+- Tapping "Cut" triggers an animation where new dividing lines appear WITHIN each existing piece
+- The numerator and denominator both multiply by the stepper value:
+  - Starting with 2/3, "cut each piece into 2" → 4/6
+  - Starting with 4/6, "cut each piece into 3" → 12/18
+- Sequential cuts are allowed (cut, then cut again on the result)
+- Max denominator cap: 48. If a cut would exceed this, the Cut button is disabled/grayed out with a subtle message like "Too many pieces!"
+- A "Reset" button clears all cuts and returns to the base shared fraction
+
+**Animation:**
+- When cutting: new grid lines slide/fade in within each existing piece over ~400ms
+- The filled region stays perfectly still — this is the key visual insight
+- History bars fade in below with a subtle slide-down
+
+**Sync behavior:**
+- This model reads from the shared fraction as its BASE (starting point before any cuts)
+- Cuts are LOCAL — they do not update the shared numerator/denominator
+- When the shared fraction changes from another model, this model resets: clears cut history, shows the new base fraction
+- The fraction input on this card DOES write to shared state (it changes the base fraction, which also clears cuts)
 
 ### 6. Compare Fractions
 

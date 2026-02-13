@@ -419,58 +419,170 @@
 
     // ─── Equivalent Fractions ─────────────────────────────────────
     function EquivalentFractions({ numerator, denominator, setFraction, accent }) {
-      const g = gcd(numerator, denominator);
-      const baseNum = numerator / g;
-      const baseDen = denominator / g;
-      const equivalents = [];
-      for (let mult = 1; mult <= 5; mult++) {
-        const n = baseNum * mult, d = baseDen * mult;
-        if (d > 16) break;
-        equivalents.push({ n, d });
+      // Local state: history of cuts (each entry is { n, d })
+      // The "current" fraction after cuts is the last entry in history,
+      // or the base fraction if no cuts have been made.
+      const [history, setHistory] = useState([]); // array of { n, d } — previous states before latest cut
+      const [cutMultiplier, setCutMultiplier] = useState(2); // stepper value 2–6
+      const [animatingLines, setAnimatingLines] = useState(false);
+      const prevFractionRef = useRef({ n: numerator, d: denominator });
+
+      // Reset cuts when shared fraction changes from outside
+      useEffect(() => {
+        const prev = prevFractionRef.current;
+        if (prev.n !== numerator || prev.d !== denominator) {
+          setHistory([]);
+          setAnimatingLines(false);
+        }
+        prevFractionRef.current = { n: numerator, d: denominator };
+      }, [numerator, denominator]);
+
+      // The current displayed fraction (after all cuts)
+      const currentN = history.length > 0 ? history[history.length - 1].n : numerator;
+      const currentD = history.length > 0 ? history[history.length - 1].d : denominator;
+
+      // Would-be result after cut
+      const nextD = currentD * cutMultiplier;
+      const wouldExceedCap = nextD > 48;
+
+      function handleCut() {
+        if (wouldExceedCap) return;
+        const newN = currentN * cutMultiplier;
+        const newD = currentD * cutMultiplier;
+        // Push current state to history, then set new current
+        setHistory(prev => [...prev, { n: newN, d: newD }]);
+        // Trigger animation
+        setAnimatingLines(true);
+        setTimeout(() => setAnimatingLines(false), 450);
       }
-      if (equivalents.length === 0) equivalents.push({ n: numerator, d: denominator });
+
+      function handleReset() {
+        setHistory([]);
+        setAnimatingLines(false);
+      }
+
+      // Build the full stack: base fraction + all history entries
+      // The "current" bar is the last one; everything before is history
+      const allStages = [{ n: numerator, d: denominator }, ...history];
 
       const barWidth = 300;
-      const fillPct = denominator === 0 ? 0 : Math.min((numerator / denominator) * 100, 200);
-      const displayPct = Math.min(fillPct, 100);
+      const barHeight = 32;
+      const historyBarHeight = 24;
+      const fillPct = denominator === 0 ? 0 : Math.min((numerator / denominator) * 100, 100);
 
       return (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
-          <div style={{ position: 'relative', width: barWidth + 60 }}>
-            {equivalents.map((eq, idx) => {
-              const isActive = eq.n === numerator && eq.d === denominator;
+          {/* Bar stack with dashed alignment line */}
+          <div style={{ position: 'relative', width: barWidth + 80 }}>
+            {allStages.map((stage, idx) => {
+              const isCurrent = idx === allStages.length - 1;
+              const isBase = idx === 0 && allStages.length > 1;
+              const h = isCurrent ? barHeight : historyBarHeight;
+              const opacity = isCurrent ? 1 : Math.max(0.35, 1 - (allStages.length - 1 - idx) * 0.15);
               return (
                 <div key={idx} style={{
-                  display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8,
-                  cursor: 'pointer', opacity: isActive ? 1 : 0.8,
-                }} onClick={() => setFraction(eq.n, eq.d)}>
+                  display: 'flex', alignItems: 'center', gap: 8, marginBottom: isCurrent ? 0 : 6,
+                  opacity,
+                  animation: idx > 0 && idx === allStages.length - 1 ? 'none' : undefined,
+                  transition: 'opacity 350ms ease',
+                }}>
                   <div style={{
-                    width: barWidth, height: 28, borderRadius: 6, background: '#EDE8E1',
-                    position: 'relative', overflow: 'hidden', border: isActive ? `2px solid ${accent}` : '2px solid transparent',
+                    width: barWidth, height: h, borderRadius: 6, background: '#EDE8E1',
+                    position: 'relative', overflow: 'hidden',
+                    border: isCurrent ? `2px solid ${accent}` : '1.5px solid #E0D9D0',
                   }}>
+                    {/* Filled region — always same pixel width */}
                     <div style={{
-                      width: `${displayPct}%`, height: '100%', background: accent,
-                      borderRadius: 4, transition: TRANSITION,
+                      width: `${fillPct}%`, height: '100%', background: accent,
+                      borderRadius: 4,
                     }} />
-                    {Array.from({ length: eq.d - 1 }).map((_, i) => (
-                      <div key={i} style={{
-                        position: 'absolute', left: `${((i + 1) / eq.d) * 100}%`, top: 0,
-                        width: 1, height: '100%', background: 'rgba(255,255,255,0.7)',
-                      }} />
-                    ))}
+                    {/* Grid lines for this stage's denominator */}
+                    {Array.from({ length: stage.d - 1 }).map((_, i) => {
+                      const isNewLine = isCurrent && animatingLines && history.length > 0 && (() => {
+                        const prevD = allStages.length >= 2 ? allStages[allStages.length - 2].d : denominator;
+                        return (i + 1) % (stage.d / prevD) !== 0 || stage.d === prevD;
+                      })();
+                      return (
+                        <div key={i} style={{
+                          position: 'absolute', left: `${((i + 1) / stage.d) * 100}%`, top: 0,
+                          width: isCurrent ? 1.5 : 1, height: '100%',
+                          background: isCurrent ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.6)',
+                          opacity: isNewLine ? 0 : 1,
+                          transition: 'opacity 400ms ease',
+                        }} />
+                      );
+                    })}
                   </div>
-                  <span style={{ fontSize: 15, fontWeight: isActive ? 700 : 600, minWidth: 50, color: isActive ? accent : '#2C3E50' }}>
-                    {eq.n}/{eq.d}
+                  <span style={{
+                    fontSize: isCurrent ? 15 : 13, fontWeight: isCurrent ? 700 : 600,
+                    minWidth: 55, color: isCurrent ? accent : '#8A8079',
+                    whiteSpace: 'nowrap',
+                  }}>
+                    {stage.n}/{stage.d}
                   </span>
                 </div>
               );
             })}
+            {/* Dashed alignment line at filled edge */}
             <div style={{
-              position: 'absolute', left: `${(displayPct / 100) * barWidth}px`, top: 0,
-              width: 1, height: equivalents.length * 36, borderLeft: `2px dashed ${accent}55`,
-              pointerEvents: 'none', transition: TRANSITION,
+              position: 'absolute', left: `${(fillPct / 100) * barWidth}px`, top: 0,
+              width: 0, height: '100%',
+              borderLeft: `2px dashed ${accent}55`,
+              pointerEvents: 'none',
             }} />
           </div>
+
+          {/* Cut controls */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <span style={{ fontSize: 14, fontWeight: 600, color: '#2C3E50' }}>
+              Cut each piece into
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button onClick={() => setCutMultiplier(m => Math.max(2, m - 1))}
+                style={{
+                  width: 32, height: 32, borderRadius: 8, border: '2px solid #E0D9D0',
+                  background: '#fff', fontSize: 18, fontWeight: 700, cursor: 'pointer',
+                  fontFamily: 'Nunito', color: '#2C3E50', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>−</button>
+              <span style={{
+                width: 32, textAlign: 'center', fontSize: 18, fontWeight: 700, color: accent,
+              }}>{cutMultiplier}</span>
+              <button onClick={() => setCutMultiplier(m => Math.min(6, m + 1))}
+                style={{
+                  width: 32, height: 32, borderRadius: 8, border: '2px solid #E0D9D0',
+                  background: '#fff', fontSize: 18, fontWeight: 700, cursor: 'pointer',
+                  fontFamily: 'Nunito', color: '#2C3E50', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>+</button>
+            </div>
+            <span style={{ fontSize: 14, fontWeight: 600, color: '#2C3E50' }}>parts</span>
+            <button onClick={handleCut} disabled={wouldExceedCap}
+              style={{
+                padding: '6px 16px', borderRadius: 10, border: 'none',
+                background: wouldExceedCap ? '#D5CEC5' : accent,
+                color: '#fff', fontSize: 14, fontWeight: 700, cursor: wouldExceedCap ? 'default' : 'pointer',
+                fontFamily: 'Nunito', display: 'flex', alignItems: 'center', gap: 6,
+                transition: TRANSITION,
+              }}>
+              ✂️ Cut
+            </button>
+            {history.length > 0 && (
+              <button onClick={handleReset}
+                style={{
+                  padding: '6px 14px', borderRadius: 10, border: '2px solid #E0D9D0',
+                  background: '#fff', color: '#8A8079', fontSize: 13, fontWeight: 600,
+                  cursor: 'pointer', fontFamily: 'Nunito', transition: TRANSITION,
+                }}>
+                Reset
+              </button>
+            )}
+          </div>
+          {wouldExceedCap && (
+            <div style={{ fontSize: 12, color: '#B0A898', fontWeight: 600 }}>
+              Too many pieces! (max 48)
+            </div>
+          )}
+
+          {/* Fraction input — writes to shared state */}
           <FractionInput numerator={numerator} denominator={denominator}
             onNumeratorChange={n => setFraction(n, denominator)}
             onDenominatorChange={d => setFraction(clampNumerator(numerator, d), d)}
